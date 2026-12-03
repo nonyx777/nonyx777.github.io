@@ -104,10 +104,65 @@ The last performance improvement we're going to implement is regarding ray lifet
 ![cloud with artifact]({{ '/assets/images/clouds/cloud_with_artifact.png'}}){: width="60%" .image-center }
 ![cloud without artifact]({{ '/assets/images/clouds/cloud_without_artifact.png'}}){: width="60%" .image-center }
 ### Interactable volumes
-Interaction is all about modifying the sampled denisty values of the volume. We won't be touching the original volume's 3D texture, but create our on buffer (3D texure in this case) to then multiply with in the fragment shader when sampling the density value.  
-For that we need another 3D texture that behaves as a mask which will hold information regarding how much density is available. That Mask buffer will be created on the cpu -- on the global rendering device, so it can be shared or accessed across shaders, and once transfered to the gpu we won't be needing it back, except to free its memory when it's no longer of use.  
-After creating the texture we need to create and setup our compute shader, we bind the mask 3D texture to it as an image buffer and also a uniform buffer that will hold the position of the object which will interact with the volume. And finally we assign the texture to the volume container's material.  
+Interaction is all about modifying the sampled denisty values of the volume. We won't be touching the original volume's 3D texture, but create our on buffer (3D texure in this case) to then multiply with when sampling the density value inside the fragment shader.  
+For that we need another 3D texture that behaves as a mask which will hold information regarding how much density is available. That Mask buffer will be created on the cpu -- on the global rendering device, so it can be shared and accessed across shaders, and once transfered to the gpu we don't engage with it on the CPU, except to free its memory when it's no longer of use.  
+After creating the texture we need to create and setup our compute shader, we bind the mask 3D texture to it as an image buffer and also a uniform buffer that holds the position of the object which will interact with the volume. And finally we assign the texture to the volume container's material.  
 Having done that, we're now set to dispatch the compute shader, we're going to do that inside the process function. We specify our gpu's work-group dimension along with the number of invocations inside each work-group. You need to be wary of how much invocations per work-group your device can handle, if not you're program will crash without any warning or error. My machine is pretty lightweight, it's an MX450 gpu, so It can only manage 1024 invocations.
 I decided to divide each axis of the $64^3$ image buffer by 8, which results in 64 work-groups total, each having 512 invocations.  
 Initially the mask buffer will be filled by 1s. But then we compare the distance between the object and a voxel, if it's less than a certain thershold that mask voxel will be set to 0.  
-That brings us to the end of our compute shader pass. Now in the fragment shader we're only going to add a few couple lines of code. If you remember we emitted two rays in two different directions in the ray marching function. One through the volume container in the direction straight from the camera, and the other towards the light source at every step. At each ray emission we sample the density value, all we need to do is multiply the sampled mask value to the density. That way for the first ray it dictates the amount of density, and for the second one it controls how much light reaches that point. If the mask value is 0, then there is a hole at that point, resulting in low volume density, hence having more light reaching it.
+That brings us to the end of our compute shader pass. Now in the fragment shader we're only going to add a few couple lines of code. If you remember we emitted two rays in two different directions in the ray marching function. One through the volume container in the direction straight from the camera, and the other towards the light source at every step. At each ray emission we sample the density value, all we need to do is multiply the sampled mask value to the density. That way for the first ray it dictates the amount of density, and for the second one it controls how much light reaches that point. If the mask value is 0, then there is a hole at that point, resulting in low volume density, hence having more light reaching it.  
+```{python}
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0, rgba8) uniform restrict writeonly image3D output_image;
+layout(set = 0, binding = 1) uniform Params {
+    float x_position;
+    float y_position;
+    float z_position;
+    float init_gpu_tex_once;
+} params;
+
+void main() {
+    ivec3 size = imageSize(output_image);
+    ivec3 pixel = ivec3(gl_GlobalInvocationID.xyz);
+
+    if (any(greaterThanEqual(pixel, size))){
+        return;
+    }
+
+    vec3 volume_position = (vec3(pixel) + vec3(0.5)) / vec3(size) - vec3(0.5);
+    vec3 sphere_position = vec3(params.x_position, params.y_position, params.z_position);
+
+    if (params.init_gpu_tex_once < 0.5){
+        imageStore(output_image, pixel, vec4(1.0));
+    }
+
+    if (distance(volume_position, sphere_position) <= 0.4){
+        imageStore(output_image, pixel, vec4(0.0));
+    }
+}
+```
+Compute Shader Code
+
+```{python}
+ray_origin += (ray_direction * STEP_SIZE);
+vec3 sampled_position = ray_origin + offset;
+float sample_density = texture(base_tex, sampled_position).r;
+float sample_mask = texture(hole_texture, sampled_position).r; // Modifies the amount of density at that point
+density += sample_density * sample_mask;
+
+vec3 light_ray_origin = sampled_position;
+light_accumulation = 0.0;
+for (int j = 0; j < NUM_LIGHT_STEPS; j++)
+{
+	light_ray_origin += (light_dir * LIGHT_STEP_SIZE);
+	float light_density = texture(base_tex, light_ray_origin).r;
+	float light_mask = texture(hole_texture, light_ray_origin).r; // Modifies the amount of light reaching it
+	light_accumulation += light_density * light_mask;
+}
+
+float light_transmission = exp(-light_accumulation);
+float shadow = darkness * light_transmission * (1.0 - darkness);
+final_light += density * transmittance * shadow;
+transmittance *= exp(-density * light_absorb);
+```
+Fragment Shader Code (inside the ray marching function)
