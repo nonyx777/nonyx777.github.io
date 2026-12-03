@@ -103,13 +103,11 @@ The last performance improvement we're going to implement is regarding ray lifet
 ```
 ![cloud with artifact]({{ '/assets/images/clouds/cloud_with_artifact.png'}}){: width="60%" .image-center }
 ![cloud without artifact]({{ '/assets/images/clouds/cloud_without_artifact.png'}}){: width="60%" .image-center }
-/
 ### Interactable volumes
-1. Density values are multiplied with a mask buffer with the same size as the 3d texture.
-2. The buffer should always exist at the gpu, never to be synced with the cpu.
-3. Mask buffer keeps getting updated via a compute shader.
-Since in godot it's not possible to access a buffer from vertex/fragment shader which was modified by a compute shader, we must find another way. We use a texture which is bound to the global render server, that way we can directly access data from the compute shader without the cpus involvement.
-Our volume's 3d texture is 512x512x512, so will be our mask texture. Coordinates located at a distance less than the specified radius are set to 0. Perhaps we might implement a fading feature where it blends between 0 and 1.
-The mask will later get multiplied to the density values. Nothing else changes inside the fragment shader, just that multiplication.
-
-### Proper shading of missing parts
+Interaction is all about modifying the sampled denisty values of the volume. We won't be touching the original volume's 3D texture, but create our on buffer (3D texure in this case) to then multiply with in the fragment shader when sampling the density value.  
+For that we need another 3D texture that behaves as a mask which will hold information regarding how much density is available. That Mask buffer will be created on the cpu -- on the global rendering device, so it can be shared or accessed across shaders, and once transfered to the gpu we won't be needing it back, except to free its memory when it's no longer of use.  
+After creating the texture we need to create and setup our compute shader, we bind the mask 3D texture to it as an image buffer and also a uniform buffer that will hold the position of the object which will interact with the volume. And finally we assign the texture to the volume container's material.  
+Having done that, we're now set to dispatch the compute shader, we're going to do that inside the process function. We specify our gpu's work-group dimension along with the number of invocations inside each work-group. You need to be wary of how much invocations per work-group your device can handle, if not you're program will crash without any warning or error. My machine is pretty lightweight, it's an MX450 gpu, so It can only manage 1024 invocations.
+I decided to divide each axis of the $64^3$ image buffer by 8, which results in 64 work-groups total, each having 512 invocations.  
+Initially the mask buffer will be filled by 1s. But then we compare the distance between the object and a voxel, if it's less than a certain thershold that mask voxel will be set to 0.  
+That brings us to the end of our compute shader pass. Now in the fragment shader we're only going to add a few couple lines of code. If you remember we emitted two rays in two different directions in the ray marching function. One through the volume container in the direction straight from the camera, and the other towards the light source at every step. At each ray emission we sample the density value, all we need to do is multiply the sampled mask value to the density. That way for the first ray it dictates the amount of density, and for the second one it controls how much light reaches that point. If the mask value is 0, then there is a hole at that point, resulting in low volume density, hence having more light reaching it.
