@@ -165,4 +165,7 @@ float shadow = darkness * light_transmission * (1.0 - darkness);
 final_light += density * transmittance * shadow;
 transmittance *= exp(-density * light_absorb);
 ```
-Fragment Shader Code (inside the ray marching function)
+Fragment Shader Code (inside the ray marching function)  
+
+### Bluring the border
+Parts of the volume which came in contact with the sphere should now disappear, however it abruptly transitions to the hole. That is not something we want in this case, the density should blend smoothly with its neighbours. For that we're going to need a second compute shader pass. It's job will only consist of one thing, to average every voxel's density value across its neighbours. We'll use a weighted average because we need higher density values to have a greater effect.
