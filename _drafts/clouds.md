@@ -101,8 +101,8 @@ The last performance improvement we're going to implement is regarding ray lifet
 
 	transmission = exp(-density);
 ```
-![cloud with artifact]({{ '/assets/images/clouds/cloud_with_artifact.png'}}){: width="60%" .image-center }
-![cloud without artifact]({{ '/assets/images/clouds/cloud_without_artifact.png'}}){: width="60%" .image-center }
+![cloud with artifact]({{ '/assets/images/clouds/cloud_with_artifact.png'}}){: width="100%" .image-center }
+![cloud without artifact]({{ '/assets/images/clouds/cloud_without_artifact.png'}}){: width="100%" .image-center }
 ### Interactable volumes
 Interaction is all about modifying the sampled denisty values of the volume. We won't be touching the original volume's 3D texture, but create our on buffer (3D texure in this case) to then multiply with when sampling the density value inside the fragment shader.  
 For that we need another 3D texture that behaves as a mask which will hold information regarding how much density is available. That Mask buffer will be created on the cpu -- on the global rendering device, so it can be shared and accessed across shaders, and once transfered to the gpu we don't engage with it on the CPU, except to free its memory when it's no longer of use.  
@@ -261,4 +261,4 @@ void main() {
     imageStore(output_image, pixel, vec4(blurred_density, 0.0, 0.0, 1.0));
 }
 ```
-![cloud texture]({{ '/assets/images/clouds/cloud_atlas_512.png'}}){: width="60%" .image-center }
+![cloud texture]({{ '/assets/images/clouds/interactive_cloud.gif'}}){: width="100%" .image-center }
