@@ -168,4 +168,97 @@ transmittance *= exp(-density * light_absorb);
 Fragment Shader Code (inside the ray marching function)  
 
 ### Bluring the border
-Parts of the volume which came in contact with the sphere should now disappear, however it abruptly transitions to the hole. That is not something we want in this case, the density should blend smoothly with its neighbours. For that we're going to need a second compute shader pass. It's job will only consist of one thing, to average every voxel's density value across its neighbours. We'll use a weighted average because we need higher density values to have a greater effect.
+Parts of the volume which came in contact with the sphere should now disappear, however it abruptly transitions to the hole. That is not something we want in this case, the density should blend smoothly with its neighbors. For that we're going to need a second compute shader pass. It's job will only consist of one thing, to average every voxel's density value across its neighbors.  
+Averaging inside a compute shader requires to have two buffers, because we don't want to read from it while at the same time writing on it. For that we'll use something known as ping-pong buffers. As you might have guessed from the name, we exchange the buffer that's read from and written on on every compute dispatch, that way we can avoid a data race.  
+Ping-pong buffers can be implemented by utilizing sets. A set in compute shaders is used to organize buffers, those buffers are bound to a set. For instance let's say we have two buffers, buffer A and buffer B. And we have two sets as well. On the first set, buffer A has a binding index of 0 and buffer B has 1. On the second set, buffer A and B have binding indices of 1 and 0 respectively. The compute shader has no knowledge of the buffer, but of where to find it and what type to expect. So we can switch out one set for the other and change where our shader writes and reads from.  
+We also have to implement the ping-pong buffer for the first compute pass as well. The hole compute pass deals with a buffer which is later used as a mask inside the fragment shader. Even though it clearly needs a single buffer to operate, having to share a buffer with the blur compute pass necessitates for it to have two. First pass writes on A, second pass reads from A and writes on B, on the next frame the first pass writes on B, which the second pass will read from. Since the sets and bindings are created and performed once, switching between them is cheap.  
+```{python}
+func create_compute_resources() -> void:
+	var hole_shader_file: RDShaderFile = load("res://Clouds/compute_hole.glsl")
+	hole_compute_shader = rd.shader_create_from_spirv(hole_shader_file.get_spirv())
+	hole_compute_pipeline = rd.compute_pipeline_create(hole_compute_shader)
+	
+	var blur_shader_file: RDShaderFile = load("res://Clouds/compute_blur.glsl")
+	blur_compute_shader = rd.shader_create_from_spirv(blur_shader_file.get_spirv())
+	blur_compute_pipeline = rd.compute_pipeline_create(blur_compute_shader)
+	
+	# Small uniform buffer containing the sphere position.
+	params_buffer = rd.uniform_buffer_create(16, PackedFloat32Array([0.0, 0.0, 0.0, 0.0]).to_byte_array())
+	
+	hole_uniform_sets.append(hole_create_set(read_texture_rid, write_texture_rid))
+	hole_uniform_sets.append(hole_create_set(write_texture_rid, read_texture_rid))
+	
+	blur_uniform_sets.append(blur_create_set(write_texture_rid, read_texture_rid))
+	blur_uniform_sets.append(blur_create_set(read_texture_rid, write_texture_rid))
+```
+```{python}
+var compute_list := rd.compute_list_begin()
+
+rd.compute_list_bind_compute_pipeline(compute_list, hole_compute_pipeline)
+rd.compute_list_bind_uniform_set(compute_list, hole_uniform_sets[current_set], 0)
+rd.compute_list_dispatch(
+	compute_list,
+	ceili(TEXTURE_WIDTH / float(WORKGROUP_SIZE)),
+	ceili(TEXTURE_HEIGHT / float(WORKGROUP_SIZE)),
+	ceili(TEXTURE_DEPTH / float(WORKGROUP_SIZE))
+)
+rd.compute_list_add_barrier(compute_list)
+
+rd.compute_list_bind_compute_pipeline(compute_list, blur_compute_pipeline)
+rd.compute_list_bind_uniform_set(compute_list, blur_uniform_sets[current_set], 0)
+rd.compute_list_dispatch(
+	compute_list,
+	ceili(TEXTURE_WIDTH / float(WORKGROUP_SIZE)),
+	ceili(TEXTURE_HEIGHT / float(WORKGROUP_SIZE)),
+	ceili(TEXTURE_DEPTH / float(WORKGROUP_SIZE))
+)
+
+rd.compute_list_end()
+```
+```{python}
+#[compute]
+
+#version 450
+
+// maxComputeWorkGroupInvocations limit of 1024.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0, r32f) uniform readonly image3D input_image;
+layout(set = 0, binding = 1, r32f) uniform writeonly image3D output_image;
+
+const ivec3 offsets[7] = ivec3[7](
+    ivec3( 0, 0, 0),
+    ivec3( 1, 0, 0), ivec3(-1, 0, 0),
+    ivec3( 0, 1, 0), ivec3( 0,-1, 0),
+    ivec3( 0, 0, 1), ivec3( 0, 0,-1)
+);
+const float weights[7] = float[7](
+    0.4,
+    0.1, 0.1,
+    0.1, 0.1,
+    0.1, 0.1
+);
+
+float sampleSafe(ivec3 p, ivec3 s) {
+    ivec3 neighbor = clamp(p, ivec3(0), s - 1);
+    return imageLoad(input_image, neighbor).r;
+}
+
+void main() {
+    ivec3 size = imageSize(input_image);
+    ivec3 pixel = ivec3(gl_GlobalInvocationID.xyz);
+
+    if (any(greaterThanEqual(pixel, size))){
+        return;
+    }
+
+    float blurred_density = 0.0;
+
+    for (int i = 0; i < 7; i++){
+        float d = sampleSafe(pixel + offsets[i], size);
+        blurred_density += d * weights[i];
+    }
+
+    imageStore(output_image, pixel, vec4(blurred_density, 0.0, 0.0, 1.0));
+}
+```
+![cloud texture]({{ '/assets/images/clouds/cloud_atlas_512.png'}}){: width="60%" .image-center }
