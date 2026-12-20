@@ -5,7 +5,8 @@ excerpt: ""
 date: 2026-09-05
 ---
 
-Have you ever wondered how volumetrics are rendered in video games. How do they actually work, especially in early stages of your game related programming journey, chances are you felt perplexed as to how they're made to work. Well that is what we're going to demistify in this post, in addition we're going to see how to optimize them and also make them interactable in real-time without paying for performance -- just like the game Sky: Children of the Light. This game has played a paramount role for the writing of this post.  
+Have you ever wondered how volumetric effects are rendered in video games? If you're in the early stages of your game-programming journey, they can be mysterious.
+This post explains how they work, how to optimize them, and how to make them interactive in real-time without sacrificing performance. Sky: Children of the Light has been a major inspiration for this piece.
 
 ### Ray marching 3D textures
 If you're reading this, there is a big chance you have used textures in one of your programs. And there is even a bigger chance that the textures are two dimensional. Meaning to sample color or any kind of information you used uv-coordinates. Now imagine 2D textures stacked together giving it depth, hence we end up with a 3D texture. For 3D textures we use uvw-coordinates, with w specifying the depth at which we're sampling. Recent hardwares have built-in ability to process 3D textures, performing trilinear interpolation for smoother results. By now it's clear on how to represent volumetric data, the natural following question should be -- How do we simulate it.  
