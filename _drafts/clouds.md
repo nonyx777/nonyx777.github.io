@@ -262,4 +262,11 @@ void main() {
     imageStore(output_image, pixel, vec4(blurred_density, 0.0, 0.0, 1.0));
 }
 ```
-![cloud texture]({{ '/assets/images/clouds/interactive_cloud.gif'}}){: width="100%" .image-center }
+![cloud texture]({{ '/assets/images/clouds/interactive_cloud.gif'}}){: width="100%" .image-center }  
+
+### Scaling with noise 
+Now that we have put together the scaffold for volumetric rendering, we will start to work on expanding it to a bank of clouds. Fortunately, godot provides noise textures that can be flexibly adjusted to our liking. We have to ensure the texture seamlessly repeats to give the illusion of organic infiniteness.  
+We also now have to adjust the scale of the volume container, we have to make it flat, greatly reduces the y-axis scale compared to x and z. This means we don't just sample density using the fragment's world position -- the volume container is no longer a unit cube. If for instance the scale of the container is 3 units large on the x and z axis, when sampling from a texture we have to divide the world position by 3.  
+One thing you will easily notice when you use a repeating noise texture, is that the parts at the surface are dark. This is caused by what are called phantom clouds. The light ray is sampling density which is not visible on screen. To avoid such artifacts, we must limit the light ray to the container.  
+We divide the distance of the box exit from the sample point by the number of light steps. This gives us a step at which the light ray traverses the volume, avoiding going out of bounds.  
+One last thing we introduce is, density scale. The raw sampled density is not thick enough to render a satisfying result. Therefore we multiply every sample with density_scale.
